@@ -82,7 +82,7 @@ export function EditSessionDialog({ sessionId, onClose }: { sessionId: string; o
         id: sessionId,
         patch: {
           title: title.trim(),
-          cwd: cwd.trim().replace(/^~/, home),
+          cwd: session.ssh ? cwd.trim() : cwd.trim().replace(/^~/, home),
           ...(claude ? { model: model || null, extraArgs: splitArgs(args), resumeMode } : {}),
         },
       });
@@ -95,7 +95,7 @@ export function EditSessionDialog({ sessionId, onClose }: { sessionId: string; o
     }
   };
 
-  const preview = claude ? ['claude', ...(model ? ['--model', model] : []), ...splitArgs(args), resumeMode === 'resume' ? '--resume <conversation>' : '--session-id <new>'].join(' ') : '';
+  const preview = claude ? [...(session.ssh ? [`ssh ${session.ssh.name}:`] : []), 'claude', ...(model ? ['--model', model] : []), ...splitArgs(args), resumeMode === 'resume' ? '--resume <conversation>' : '--session-id <new>'].join(' ') : '';
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -110,7 +110,8 @@ export function EditSessionDialog({ sessionId, onClose }: { sessionId: string; o
           <div>
             <h2>Edit session</h2>
             <div className="muted small">
-              {claude ? 'Claude Code' : 'Shell'} · {running ? 'running' : session.status}
+              {claude ? 'Claude Code' : 'Shell'}
+              {session.ssh && ` on ${session.ssh.name} (SSH)`} · {running ? 'running' : session.status}
               {claude && session.claudeSessionId && <span className="mono"> · conversation {session.claudeSessionId.slice(0, 8)}</span>}
             </div>
           </div>
@@ -125,21 +126,23 @@ export function EditSessionDialog({ sessionId, onClose }: { sessionId: string; o
         </label>
 
         <label className="field">
-          <span>Working directory</span>
+          <span>{session.ssh ? `Directory on ${session.ssh.name}` : 'Working directory'}</span>
           <div className="row">
             <input value={cwd} onChange={(e) => setCwd(e.target.value)} spellCheck={false} className="mono" />
-            <button
-              type="button"
-              className="btn"
-              onClick={async () => {
-                const p = await window.terminus?.pickDirectory(cwd);
-                if (p) setCwd(p);
-              }}
-            >
-              <Icon name="folder" /> Browse
-            </button>
+            {!session.ssh && (
+              <button
+                type="button"
+                className="btn"
+                onClick={async () => {
+                  const p = await window.terminus?.pickDirectory(cwd);
+                  if (p) setCwd(p);
+                }}
+              >
+                <Icon name="folder" /> Browse
+              </button>
+            )}
           </div>
-          {prefs.recentCwds.length > 0 && (
+          {!session.ssh && prefs.recentCwds.length > 0 && (
             <div className="chips">
               {prefs.recentCwds.slice(0, 6).map((c) => (
                 <button type="button" key={c} className={`chip ${c === cwd ? 'on' : ''}`} onClick={() => setCwd(c)}>

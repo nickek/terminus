@@ -362,7 +362,7 @@ export function ClaudeSettings() {
   const { sessions, home, connected } = useCore();
   const prefs = usePrefs();
   const projects = useMemo(() => {
-    const fromSessions = sessions.filter((s) => !s.external).map((s) => s.cwd);
+    const fromSessions = sessions.filter((s) => !s.external && !s.ssh).map((s) => s.cwd);
     return [...new Set([...prefs.agentProjects, ...fromSessions])];
   }, [prefs.agentProjects, sessions]);
 

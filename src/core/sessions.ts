@@ -5,7 +5,9 @@ import * as os from 'os';
 import * as path from 'path';
 import { EventEmitter } from 'events';
 import { findExecutable, shellLaunchArgs } from './env';
+import { findSshHost, remoteClaudeCommand, remoteShellCommand, sshArgs } from './ssh';
 import type { SessionConfigPatch, SessionInfo, SpawnOptions } from '../shared/protocol';
+import type { SshHost } from '../shared/config';
 
 const SCROLLBACK_LIMIT = 512 * 1024;
 /** Without hooks, a session counts as active if it printed output this recently. */
@@ -34,6 +36,7 @@ interface PersistedSession {
   kind: SessionInfo['kind'];
   title: string;
   cwd: string;
+  ssh?: SessionInfo['ssh'];
   createdAt: number;
   lastActivity: number;
   claudeSessionId?: string;
@@ -104,7 +107,10 @@ export class SessionManager extends EventEmitter {
   private persistTimer?: NodeJS.Timeout;
   private persistFile = path.join(process.env.TERMINUS_HOME || path.join(os.homedir(), '.terminus'), 'sessions.json');
 
-  constructor(private port: number) {
+  constructor(
+    private port: number,
+    private sshHosts: () => SshHost[],
+  ) {
     super();
     this.claudeBin = claudeBinary();
     this.load();
@@ -134,10 +140,14 @@ export class SessionManager extends EventEmitter {
 
   spawn(opts: SpawnOptions): SessionInfo {
     const id = randomUUID().slice(0, 8);
-    let cwd = opts.cwd || os.homedir();
-    if (cwd.startsWith('~')) cwd = os.homedir() + cwd.slice(1);
-    if (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) {
-      throw new Error(`Working directory does not exist: ${cwd}`);
+    const host = opts.sshHostId ? findSshHost(this.sshHosts(), opts.sshHostId) : undefined;
+    let cwd = opts.cwd || (host ? host.directory || '~' : os.homedir());
+    // A remote path can't be checked from here; ssh reports it in the terminal.
+    if (!host) {
+      if (cwd.startsWith('~')) cwd = os.homedir() + cwd.slice(1);
+      if (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) {
+        throw new Error(`Working directory does not exist: ${cwd}`);
+      }
     }
     const baseArgs: string[] = [];
     if (opts.kind === 'claude') {
@@ -145,11 +155,11 @@ export class SessionManager extends EventEmitter {
       if (opts.args) baseArgs.push(...opts.args);
     }
     const launch = [...baseArgs];
+    // `claude mcp login x` etc.: a subcommand, not a conversation — no session id.
+    const subcommand = !!baseArgs[0] && !baseArgs[0].startsWith('-');
     let claudeSessionId = opts.resumeId;
     if (opts.kind === 'claude') {
       const userPicked = baseArgs.some((a) => ['--session-id', '--resume', '-r', '--continue', '-c'].includes(a));
-      // `claude mcp login x` etc.: a subcommand, not a conversation — no session id.
-      const subcommand = !!baseArgs[0] && !baseArgs[0].startsWith('-');
       if (opts.continueLast) launch.push('--continue');
       else if (opts.resumeId) launch.push('--resume', opts.resumeId);
       else if (!userPicked && !subcommand) {
@@ -165,8 +175,9 @@ export class SessionManager extends EventEmitter {
     const info: SessionInfo = {
       id,
       kind: opts.kind,
-      title: opts.title || (opts.kind === 'claude' ? `claude · ${base}` : `shell · ${base}`),
+      title: opts.title || `${opts.kind} · ${base}${host ? ` @ ${host.name || host.host}` : ''}`,
       cwd,
+      ...(host ? { ssh: { hostId: host.id, name: host.name || host.host } } : {}),
       status: 'starting',
       external: false,
       createdAt: now,
@@ -193,8 +204,9 @@ export class SessionManager extends EventEmitter {
 
   private start(live: LiveSession, args: string[]) {
     const { info } = live;
-    const file = info.kind === 'claude' ? this.claudeBin : process.env.SHELL || '/bin/bash';
-    if (info.kind === 'claude' && !file.includes('/')) {
+    const remote = info.ssh;
+    const file = remote ? resolveBinary('ssh') : info.kind === 'claude' ? this.claudeBin : process.env.SHELL || '/bin/bash';
+    if (!remote && info.kind === 'claude' && !file.includes('/')) {
       // Fail with a readable message instead of node-pty's "execvp(3) failed".
       const found = findExecutable(file);
       if (!found) {
@@ -204,7 +216,11 @@ export class SessionManager extends EventEmitter {
       }
       this.claudeBin = cachedClaudeBin = found;
     }
-    const procArgs = info.kind === 'claude' ? args : shellLaunchArgs(file);
+    let procArgs: string[];
+    if (remote) {
+      const host = findSshHost(this.sshHosts(), remote.hostId);
+      procArgs = sshArgs(host, info.kind === 'claude' ? this.remoteClaude(info, args) : remoteShellCommand(info.cwd));
+    } else procArgs = info.kind === 'claude' ? args : shellLaunchArgs(file);
 
     const env: Record<string, string> = {};
     for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
@@ -222,7 +238,7 @@ export class SessionManager extends EventEmitter {
       name: 'xterm-256color',
       cols: live.cols,
       rows: live.rows,
-      cwd: info.cwd,
+      cwd: remote ? os.homedir() : info.cwd,
       env,
     });
     live.proc = proc;
@@ -260,6 +276,8 @@ export class SessionManager extends EventEmitter {
       } else {
         info.status = exitCode === 0 || signal === 1 || signal === 15 ? 'exited' : 'failed';
         info.lastEvent = exitCode === 0 ? 'process exited' : `process exited with code ${exitCode}${signal ? ` (signal ${signal})` : ''}`;
+        // ssh reserves 255 for its own errors: could not connect, or the connection dropped.
+        if (remote && exitCode === 255) info.lastEvent = 'SSH connection failed or was lost';
       }
       const msg = `\r\n\x1b[90m[terminus] ${live.closing ? 'session closed' : `process exited (code ${exitCode})`}\x1b[0m\r\n`;
       live.buffer += msg;
@@ -276,6 +294,16 @@ export class SessionManager extends EventEmitter {
       }
     });
     this.changed();
+  }
+
+  /** The command ssh runs for a claude session. */
+  private remoteClaude(info: SessionInfo, args: string[]): string {
+    const i = args.indexOf('--resume');
+    // Only our own `--resume <id>` (from resume()) gets the does-it-exist fallback.
+    if (i >= 0 && args[i + 1] === info.claudeSessionId) {
+      return remoteClaudeCommand(info.cwd, [...args.slice(0, i), ...args.slice(i + 2)], info.claudeSessionId);
+    }
+    return remoteClaudeCommand(info.cwd, args);
   }
 
   /** Gracefully shut a session down (SIGHUP, like closing a terminal), keeping it resumable. */
@@ -302,7 +330,9 @@ export class SessionManager extends EventEmitter {
     if (!s) throw new Error('Unknown session');
     if (s.info.external) throw new Error('External sessions cannot be resumed from Terminus');
     if (s.proc) return s.info;
-    if (!fs.existsSync(s.info.cwd)) throw new Error(`Working directory no longer exists: ${s.info.cwd}`);
+    // Check the host before clearing the terminal, so a removed host leaves its output readable.
+    if (s.info.ssh) findSshHost(this.sshHosts(), s.info.ssh.hostId);
+    else if (!fs.existsSync(s.info.cwd)) throw new Error(`Working directory no longer exists: ${s.info.cwd}`);
     let args: string[] = [];
     if (s.info.kind === 'claude') {
       // Strip any session-selection flags the user originally passed; we resume the known id.
@@ -316,6 +346,8 @@ export class SessionManager extends EventEmitter {
         s.info.transcriptPath = undefined;
         args = [...base, '--session-id', s.info.claudeSessionId];
       } else if (!csid) args = [...base, '--continue'];
+      // Remote conversations are looked up on the remote machine (see remoteClaude).
+      else if (s.info.ssh) args = [...base, '--resume', csid];
       else if (conversationExists(s.info.cwd, csid, s.info.transcriptPath)) args = [...base, '--resume', csid];
       // Closed before the first message: nothing to resume, so start fresh under the same id.
       else args = [...base, '--session-id', csid];
@@ -339,8 +371,11 @@ export class SessionManager extends EventEmitter {
     }
     if (patch.cwd !== undefined) {
       let cwd = patch.cwd.trim();
-      if (cwd.startsWith('~')) cwd = os.homedir() + cwd.slice(1);
-      if (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) throw new Error(`Working directory does not exist: ${cwd}`);
+      if (info.ssh) cwd ||= '~';
+      else {
+        if (cwd.startsWith('~')) cwd = os.homedir() + cwd.slice(1);
+        if (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) throw new Error(`Working directory does not exist: ${cwd}`);
+      }
       if (cwd !== info.cwd && info.kind === 'claude' && info.resumeMode !== 'new') {
         // Claude stores conversations per folder; resuming in a different folder won't find it.
         info.lastEvent = 'folder changed · next open starts a new conversation';
@@ -544,6 +579,7 @@ export class SessionManager extends EventEmitter {
         kind: s.info.kind,
         title: s.info.title,
         cwd: s.info.cwd,
+        ssh: s.info.ssh,
         createdAt: s.info.createdAt,
         lastActivity: s.info.lastActivity,
         claudeSessionId: s.info.claudeSessionId,
@@ -573,6 +609,7 @@ export class SessionManager extends EventEmitter {
         kind: r.kind,
         title: r.title,
         cwd: r.cwd,
+        ssh: r.ssh,
         status: 'closed',
         external: false,
         createdAt: r.createdAt,

@@ -9,6 +9,8 @@ export interface SessionInfo {
   kind: SessionKind;
   title: string;
   cwd: string;
+  /** Set for sessions on another machine; `cwd` is then a path on that machine. */
+  ssh?: SshTarget;
   pid?: number;
   status: SessionStatus;
   /** True when the session was not started by Terminus (seen only through hooks). */
@@ -35,6 +37,13 @@ export interface SessionInfo {
 }
 
 export type ResumeMode = 'resume' | 'new';
+
+export interface SshTarget {
+  /** Id of a saved host in config.json (sshHosts). */
+  hostId: string;
+  /** The host's name when the session was created. */
+  name: string;
+}
 
 /** Editable parts of a session (sessions.configure). */
 export interface SessionConfigPatch {
@@ -68,6 +77,8 @@ export interface SubagentInfo {
 export interface SpawnOptions {
   kind: SessionKind;
   cwd: string;
+  /** Run on this saved SSH host instead of this machine. */
+  sshHostId?: string;
   title?: string;
   /** Extra CLI args for claude (already split). */
   args?: string[];

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ClaudeSettings } from './ClaudeSettings';
+import { SshHosts } from './SshHosts';
 import { shortPath } from '../util';
 import { BUILTIN_SCHEMES, TERMINUS_SCHEME, resolveTerminalLook, useWtProfile } from '../schemes';
 
@@ -204,6 +205,8 @@ export function SettingsView() {
           <input value={prefs.defaultArgs} onChange={(e) => setPrefs({ defaultArgs: e.target.value })} placeholder="e.g. --permission-mode acceptEdits" />
         </label>
       </section>
+
+      <SshHosts />
 
       <section className="card">
         <h2>Layout</h2>

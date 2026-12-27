@@ -3,6 +3,22 @@
  * This file is meant to be portable: copy it to another machine (or let the
  * bootstrap script do it) and Terminus picks it up. Unknown keys are preserved.
  */
+/** A machine that sessions can run on over SSH. No secrets are stored, only the key's path. */
+export interface SshHost {
+  id: string;
+  /** Name shown in the UI. */
+  name: string;
+  /** Host name, IP address, or a `Host` alias from ~/.ssh/config. */
+  host: string;
+  /** Empty = whatever ssh would pick (~/.ssh/config or the local user name). */
+  user?: string;
+  port?: number;
+  /** Private key path. Empty = ssh's defaults (~/.ssh/config, ssh-agent, ~/.ssh/id_*). */
+  identityFile?: string;
+  /** Default directory on that machine for new sessions ('' = the remote home). */
+  directory?: string;
+}
+
 export interface TerminusConfig {
   /** Show a popup when a subagent starts. */
   popups: boolean;
@@ -28,6 +44,8 @@ export interface TerminusConfig {
   recentCwds: string[];
   /** Project folders shown in Agents / Skills / MCP / Settings. */
   agentProjects: string[];
+  /** Saved SSH hosts. */
+  sshHosts: SshHost[];
 }
 
 export const DEFAULT_CONFIG: TerminusConfig = {
@@ -43,6 +61,7 @@ export const DEFAULT_CONFIG: TerminusConfig = {
   defaultResumeMode: 'resume',
   recentCwds: [],
   agentProjects: [],
+  sshHosts: [],
 };
 
 /** Per-machine UI state, stored in ~/.terminus/state.json (not meant to be copied). */

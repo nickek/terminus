@@ -30,6 +30,7 @@ import {
 } from './skills';
 import { listMcpServers, mcpHealth, removeMcpServer, saveMcpServer, setMcpApproval } from './mcp';
 import { readAllSettings, readSettings, writeSettings } from './settings';
+import { listSshKeys } from './ssh';
 
 const VERSION = '0.1.0';
 // Must run before anything resolves binaries (claude) or spawns sessions.
@@ -41,7 +42,7 @@ const infoFile = path.join(stateDir, 'core.json');
 const token = randomBytes(24).toString('hex');
 
 const config = new ConfigStore(stateDir);
-const sessions = new SessionManager(port);
+const sessions = new SessionManager(port, () => config.getConfig().sshHosts);
 const orch = new Orchestrator(sessions);
 const clients = new Set<WebSocket>();
 
@@ -112,6 +113,7 @@ const rpc: Record<string, (params: any) => any> = {
   'settings.read': ({ scope, project }) => readSettings(scope, project),
   'settings.readAll': ({ project }) => readAllSettings(project),
   'settings.write': (params) => writeSettings(params),
+  'ssh.keys': () => listSshKeys(),
   'fs.isDir': ({ path: p }) => {
     try {
       return fs.statSync(p.replace(/^~/, os.homedir())).isDirectory();

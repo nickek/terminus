@@ -3,6 +3,7 @@
 A desktop GUI for running and organizing Claude Code sessions. It runs inside WSL and shows up on the Windows desktop through WSLg.
 
 - **Terminal**: each `claude` (or shell) session gets its own real terminal panel. Drag tabs to split or regroup panels, drag the dividers to resize, and use the buttons on each group to maximize it or float it as a separate window. The layout is saved between runs.
+- **SSH**: run the same `claude` and shell sessions on another machine, with your SSH keys (see [SSH sessions](#ssh-sessions)).
 - **Close and resume**: closing a terminal tab shuts its session down gracefully (SIGHUP). It stays in the sidebar under "Closed", and clicking it runs `claude --resume <id>` with the same flags. Every new session gets a fixed `--session-id`, so resume always picks the right conversation. The session list survives restarts (`~/.terminus/sessions.json`).
 - **Subagent popups**: when Claude starts a subagent, a popup offers three choices: open its live transcript in a side panel, fork it into its own interactive `claude` session, or dismiss. The first subagent opens to the right of its parent; each additional one gets its own side panel stacked in that column.
 - **Dashboard**: counts of active, needs-input, idle, failed and exited sessions, a sessions table, subagent history and a live feed of hook events. It can also include Claude sessions started outside Terminus.
@@ -38,15 +39,29 @@ Everything Terminus remembers lives in `~/.terminus/` (override with `TERMINUS_H
 
 | File | What | Portable? |
 |---|---|---|
-| `config.json` | Preferences: color scheme, font, popups, sidebar, default folder/args, project list | Yes. Copy it to another machine, or pass it with `bootstrap.sh --config` |
+| `config.json` | Preferences: color scheme, font, popups, sidebar, default folder/args, project list, SSH hosts | Yes. Copy it to another machine, or pass it with `bootstrap.sh --config` |
 | `state.json` | Panel layout and per-session zoom | No (refers to this machine's sessions) |
 | `sessions.json` | Sessions you can resume | No |
 | `core.json` | Port + access token of the running core | No (recreated on each start) |
+| `ssh/` | Sockets for shared SSH connections | No (temporary) |
 | `shell/bash-init.sh` | Generated shell startup file (loads your login files + `~/.bashrc`) | No (regenerated) |
 
 `config.json` is plain, documented JSON. Edit it by hand and open windows update immediately. Shells always load your own dotfiles, so a new machine gets its own prompt, aliases and PATH with nothing copied.
 
 Shortcuts: `Ctrl+Shift+T` new session, `Ctrl+Shift+1..6` switch views, `Ctrl+Shift+B` collapse/expand the sidebar, `Ctrl+Shift+C/V` copy/paste in a terminal (plain `Ctrl+C` also copies when text is selected; with nothing selected it interrupts as usual), `Ctrl + mouse wheel` zoom a terminal (per pane), `Ctrl+0` reset its zoom.
+
+## SSH sessions
+
+Add machines in **Settings → Terminus → SSH hosts**, then pick one under **Run on** in the New session dialog. A host has a name, an address (or a `Host` alias from `~/.ssh/config`) and optionally a user, port, private key and default directory.
+
+- Terminus runs your system `ssh`, so `~/.ssh/config`, jump hosts, ssh-agent and `known_hosts` work as usual.
+- **Keys**: leave the key field empty for ssh's defaults, or give a path such as `~/.ssh/id_ed25519`. The file must be readable only by you (`chmod 600`). On WSL, copy Windows keys into `~/.ssh` first.
+- **Passphrases, passwords and host key questions** appear in the session's terminal. Terminus never stores them. Sessions to the same host share one connection, which stays open for 10 minutes after the last one closes, so you're asked once.
+- The host needs a POSIX-style login shell (bash, zsh or sh) and, for Claude sessions, Claude Code installed and signed in.
+- Closing and resuming works as it does locally. The conversation lives on the remote machine.
+- **Not yet for remote sessions**: hook-based status and permission alerts, subagent panels, transcripts, and the Agents, Skills, MCP and Settings editors (these manage this machine only). Status is just active or idle, based on terminal output.
+
+`config.json` holds saved hosts, including key *paths* but never keys.
 
 ## Native Windows window (recommended on WSL)
 

@@ -29,6 +29,7 @@ export function sessionMenuItems(s: SessionInfo): MenuItem[] {
         .spawn({
           kind: s.kind,
           cwd: s.cwd,
+          sshHostId: s.ssh?.hostId,
           title: `${s.title} (copy)`,
           model: s.model,
           args: s.extraArgs,

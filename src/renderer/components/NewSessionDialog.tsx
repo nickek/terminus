@@ -14,7 +14,11 @@ export function NewSessionDialog({ onClose }: { onClose: () => void }) {
   const { home } = useCore();
   const prefs = usePrefs();
   const [kind, setKind] = useState<SessionKind>('claude');
-  const [cwd, setCwd] = useState(prefs.defaultCwd || prefs.recentCwds[0] || home);
+  const [localCwd, setCwd] = useState(prefs.defaultCwd || prefs.recentCwds[0] || home);
+  const [hostId, setHostId] = useState('');
+  const [remoteCwd, setRemoteCwd] = useState('');
+  const host = prefs.sshHosts.find((h) => h.id === hostId);
+  const cwd = host ? remoteCwd : localCwd;
   const [title, setTitle] = useState('');
   const [model, setModel] = useState('');
   const [args, setArgs] = useState(prefs.defaultArgs);
@@ -42,10 +46,11 @@ export function NewSessionDialog({ onClose }: { onClose: () => void }) {
     setError('');
     setBusy(true);
     try {
-      const dir = cwd.trim() || home;
+      const dir = cwd.trim() || (host ? '~' : home);
       const s = await client.spawn({
         kind,
         cwd: dir,
+        sshHostId: host?.id,
         title: title.trim() || undefined,
         model: kind === 'claude' && model ? model : undefined,
         args: kind === 'claude' ? splitArgs(args) : undefined,
@@ -53,7 +58,7 @@ export function NewSessionDialog({ onClose }: { onClose: () => void }) {
         continueLast: kind === 'claude' && mode === 'continue',
         resumeMode: kind === 'claude' ? resumeMode : undefined,
       });
-      rememberCwd(dir.replace(/^~/, home));
+      if (!host) rememberCwd(dir.replace(/^~/, home));
       openSession(s.id, placement);
       onClose();
     } catch (err) {
@@ -83,6 +88,37 @@ export function NewSessionDialog({ onClose }: { onClose: () => void }) {
         </div>
 
         <label className="field">
+          <span>Run on</span>
+          <select
+            value={host ? hostId : ''}
+            onChange={(e) => {
+              setHostId(e.target.value);
+              setRemoteCwd(prefs.sshHosts.find((h) => h.id === e.target.value)?.directory || '~');
+            }}
+          >
+            <option value="">This computer</option>
+            {prefs.sshHosts.map((h) => (
+              <option key={h.id} value={h.id}>
+                {h.name} (SSH)
+              </option>
+            ))}
+          </select>
+          {prefs.sshHosts.length === 0 && (
+            <div className="set-desc">To run over SSH, first add a host in Settings → Terminus → SSH hosts.</div>
+          )}
+        </label>
+
+        {host ? (
+          <label className="field">
+            <span>Directory on {host.name}</span>
+            <input value={remoteCwd} onChange={(e) => setRemoteCwd(e.target.value)} spellCheck={false} placeholder="~" />
+            <div className="set-desc">
+              ssh asks for any passphrase or password in the terminal.
+              {kind === 'claude' && ' Claude Code must be installed there. Remote sessions have no subagent panels or permission alerts yet.'}
+            </div>
+          </label>
+        ) : (
+        <label className="field">
           <span>Working directory</span>
           <div className="row">
             <input value={cwd} onChange={(e) => setCwd(e.target.value)} autoFocus spellCheck={false} />
@@ -100,6 +136,7 @@ export function NewSessionDialog({ onClose }: { onClose: () => void }) {
             </div>
           )}
         </label>
+        )}
 
         <label className="field">
           <span>Title (optional)</span>

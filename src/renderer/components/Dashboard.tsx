@@ -132,12 +132,13 @@ export function Dashboard() {
                     {s.title}
                     {s.external && <span className="tag">external</span>}
                     {s.kind === 'shell' && <span className="tag">shell</span>}
+                    {s.ssh && <span className="tag">ssh</span>}
                   </div>
                   <div className="cell-sub" title={s.lastEvent}>
-                    {s.lastEvent || (s.hooked || s.kind === 'shell' ? '' : 'no hook events yet')}
+                    {s.lastEvent || (s.hooked || s.kind === 'shell' || s.ssh ? '' : 'no hook events yet')}
                   </div>
                 </td>
-                <td className="mono">{shortPath(s.cwd, home)}</td>
+                <td className="mono">{s.ssh ? `${s.ssh.name}:${s.cwd}` : shortPath(s.cwd, home)}</td>
                 <td>{isRunning(s.status) ? duration(s.startedAt || s.createdAt) : '—'}</td>
                 <td>{ago(s.lastActivity)}</td>
                 <td>{s.subagentsTotal ? `${s.subagentsRunning} running / ${s.subagentsTotal}` : '—'}</td>

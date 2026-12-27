@@ -145,12 +145,13 @@ function SessionRow({ s, open, onMenu }: { s: SessionInfo; open: boolean; onMenu
       className={`sl-item ${running ? '' : 'stopped'} ${busy ? 'busy' : ''}`}
       onClick={activate}
       onContextMenu={(e) => onMenu(e, s)}
-      title={`${s.cwd}\n${running ? s.lastEvent || '' : s.kind === 'claude' ? 'Click to resume (claude --resume)' : 'Click to start a new shell here'}`}
+      title={`${s.ssh ? `${s.ssh.name}: ` : ''}${s.cwd}\n${running ? s.lastEvent || '' : s.kind === 'claude' ? 'Click to resume (claude --resume)' : 'Click to start a new shell here'}`}
     >
       <span className={`dot ${s.status}`} />
       <div className="sl-main">
         <div className="sl-title">{s.title}</div>
         <div className="sl-sub">
+          {s.ssh && <span>SSH {s.ssh.name} · </span>}
           {busy ? 'Resuming…' : running ? STATUS_LABEL[s.status] : `${STATUS_LABEL[s.status]} · ${ago(s.lastActivity)}`}
           {s.subagentsRunning > 0 && <span className="sl-subs"> · {s.subagentsRunning} subagent{s.subagentsRunning > 1 ? 's' : ''}</span>}
           {running && !open && <span> · hidden</span>}
@@ -245,7 +246,7 @@ export function TerminalWorkspace() {
 
   const api = apiRef.current;
   const shown = sessions.filter(
-    (s) => !filter || s.title.toLowerCase().includes(filter.toLowerCase()) || s.cwd.toLowerCase().includes(filter.toLowerCase()),
+    (s) => !filter || s.title.toLowerCase().includes(filter.toLowerCase()) || s.cwd.toLowerCase().includes(filter.toLowerCase()) || !!s.ssh?.name.toLowerCase().includes(filter.toLowerCase()),
   );
   const own = shown.filter((s) => !s.external);
   const liveOwn = own.filter((s) => isRunning(s.status));
